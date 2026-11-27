@@ -196,7 +196,7 @@ def cleanup_committed(cfg,state,job,previous_archive=None,previous_plan=None):
             removals.append((old,None))
     cache=Path(job['directory'])/'readback'
     for obj in current['quark']['objects']:
-        target=cache/private.safe_relative(obj['path'])
+        target=cache/quark.safe_relative(obj['path'])
         if target.is_file():removals.append((target,obj['sha256']))
     journal=Path(job['directory'])/'cleanup.jsonl'
     with journal.open('a',encoding='utf8') as out:

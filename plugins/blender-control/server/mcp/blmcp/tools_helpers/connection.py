@@ -42,11 +42,15 @@ def send_code(code: str, strict_json: bool) -> dict[str, object]:
     returns an invalid response.
     """
     host, port = get_connection_params()
-    request = json.dumps({
+    payload: dict[str, object] = {
         "type": "execute",
         "code": code,
         "strict_json": strict_json,
-    }) + "\0"
+    }
+    token = os.environ.get("BLENDER_MCP_TOKEN", "")
+    if token:
+        payload["token"] = token
+    request = json.dumps(payload) + "\0"
 
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:

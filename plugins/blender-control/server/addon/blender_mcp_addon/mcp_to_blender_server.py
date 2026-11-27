@@ -26,8 +26,10 @@ __all__ = (
     "use_log",
 )
 
+import hmac
 import json
 import math
+import os
 import select
 import socket
 import sys
@@ -37,6 +39,18 @@ from typing import NamedTuple
 
 DEFAULT_HOST = "localhost"
 DEFAULT_PORT = 9876
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _is_loopback_host(host: str) -> bool:
+    clean = (host or "").strip().lower()
+    if clean in _LOOPBACK_HOSTS:
+        return True
+    if clean.startswith("127."):
+        parts = clean.split(".")
+        if len(parts) == 4 and all(part.isdigit() and 0 <= int(part) <= 255 for part in parts):
+            return True
+    return False
 
 # Seconds between main-thread timer ticks.
 TIMER_INTERVAL_ACTIVE = 0.05
@@ -300,6 +314,20 @@ def _execute_code_from_request(
     # Invalid JSON is not expected since the MCP server serializes requests with `json.dumps`.
     # Any error should be rare, the "default" exception path is fine.
     request = json.loads(data)
+    if not isinstance(request, dict):
+        return _ExecResult({
+            "status": "error",
+            "message": "Request payload must be a JSON object",
+        }), False
+
+    expected_token = os.environ.get("BLENDER_MCP_TOKEN", "")
+    if expected_token:
+        supplied_token = request.get("token")
+        if not isinstance(supplied_token, str) or not hmac.compare_digest(supplied_token, expected_token):
+            return _ExecResult({
+                "status": "error",
+                "message": "Unauthorized: invalid or missing BLENDER_MCP_TOKEN",
+            }), False
 
     if request.get("type") != "execute":
         return _ExecResult({
@@ -571,9 +599,18 @@ def start(host: str, port: int) -> None:
     if is_running():
         raise RuntimeError("Server is already running")
 
+    if not _is_loopback_host(host) and os.environ.get("BLENDER_MCP_ALLOW_REMOTE") != "1":
+        raise ValueError(
+            "Refusing to bind non-loopback host {!r}; set BLENDER_MCP_ALLOW_REMOTE=1 to override".format(host)
+        )
+
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        exclusive_opt = getattr(socket, "SO_EXCLUSIVEADDRUSE", None) if sys.platform == "win32" else None
+        if exclusive_opt is not None:
+            sock.setsockopt(socket.SOL_SOCKET, exclusive_opt, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.setblocking(False)
         sock.bind((host, port))
         sock.listen(_LISTEN_BACKLOG)

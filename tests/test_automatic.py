@@ -87,6 +87,25 @@ class RefreshPlanTests(unittest.TestCase):
             result=inc.refresh_plan(seed,root/'plan.json',[imports])
             self.assertEqual(len(result['files']),1)
             self.assertTrue(result['files'][0]['target'].endswith('/new.txt'))
+    def test_refresh_plan_handles_catalogs_without_cfg_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();cat=root/'catalog.json';cat.write_text('{"items":[]}',encoding='utf8')
+            seed=root/'seed.json'
+            private.write(seed,{'files':[],'missing':[],'workbench_config':{'knowledge_catalogs':[{'catalog':str(cat)}]}})
+            result=inc.refresh_plan(seed,root/'plan.json')
+            self.assertEqual(len(result['files']),1)
+            self.assertTrue(result['files'][0]['target'].startswith('catalogs/'))
+    def test_save_ticket_cleans_temp_file_and_cleanup_uses_quark_safe_relative(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();ticket_path=root/'recovery.json'
+            with self.assertRaises(TypeError):
+                cloud.save_ticket(ticket_path,{'bad':object()})
+            self.assertEqual(list(root.iterdir()),[])
+            work=root/'work';jobdir=work/'j1';readback=jobdir/'readback';readback.mkdir(parents=True)
+            arc=work/'optics.private.zip';arc.write_bytes(b'arc');arc_sha=private.sha(arc)
+            with patch.object(cloud,'load_ticket',return_value=(ticket_path,{'archive_sha256':arc_sha,'snapshot':'s'*64,'quark':{'objects':[{'path':'not-ciphertext.txt','sha256':'a'*64}]}},None)):
+                with self.assertRaises(ValueError):
+                    auto.cleanup_committed({'work_dir':str(work),'recovery':str(ticket_path),'baseline_archive':str(arc),'seed_plan':str(work/'p.json')},{'archive':str(arc),'seed_plan':str(work/'p.json')},{'directory':str(jobdir)})
     def test_changed_memory_artifact_keeps_missing_old_identity_and_current_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve();artifact=root/'current_state.json';artifact.write_text('{"revision":2}')

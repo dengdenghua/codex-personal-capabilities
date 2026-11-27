@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import uuid
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -32,9 +33,15 @@ SERVERS={
 
 def write_json(path,data):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode='w',encoding='utf8',dir=path.parent,delete=False) as f:
-        json.dump(data,f,ensure_ascii=False,indent=2);temporary=Path(f.name)
-    os.replace(temporary,path)
+    temporary=path.parent/f'.{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp'
+    try:
+        with temporary.open('w',encoding='utf8') as f:
+            json.dump(data,f,ensure_ascii=False,indent=2)
+        os.replace(temporary,path)
+    finally:
+        if temporary.exists():
+            try:temporary.unlink()
+            except OSError:pass
 
 def safe_outside_repo(path):
     path=Path(path).expanduser().resolve()

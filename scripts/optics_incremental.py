@@ -72,11 +72,12 @@ def refresh_plan(seed_path,output,extra_roots=()):
     lens_entry=next((i for i in seed['files'] if i['target']=='lens/lens_library.sqlite'),None)
     if lens_entry:tree(Path(lens_entry['source']).parent,'lens')
     for index,root in enumerate(extra_roots):tree(root,'new-materials/root-'+str(index))
+    cfg_base=Path(cfg_source).parent if cfg_source is not None else Path(seed_path).resolve().parent
     for key in ['knowledge_catalogs','pending_knowledge_catalogs']:
         for catalog in cfg.get(key,[]):
             for field in ['catalog','audit']:
                 if field in catalog:
-                    path=private.local_path(Path(cfg_source).parent,catalog[field]);catalog[field]=str(path)
+                    path=private.local_path(cfg_base,catalog[field]);catalog[field]=str(path)
                     add(path,'catalogs/'+hashlib.sha256(str(path).encode()).hexdigest()[:16]+'/'+path.name)
     missing=list(seed['missing'])
     for i in excluded:

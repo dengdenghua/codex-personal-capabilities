@@ -59,5 +59,51 @@ for line in sys.stdin:
         source=(ROOT/'plugins/solidworks-control/server/jobs.py').read_text(encoding='utf8')
         self.assertIn("JOBS=DATA/'jobs'",source)
         self.assertNotIn("JOBS=ROOT/'jobs'",source)
+    def test_write_json_cleans_temp_file_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target=Path(tmp)/'config.json'
+            with self.assertRaises(TypeError):
+                rt.write_json(target,{'unserializable':object()})
+            self.assertEqual(list(Path(tmp).iterdir()),[])
+    def test_blender_socket_server_loopback_exclusive_and_token_auth(self):
+        import threading
+        import types
+        pkg_dir=ROOT/'plugins/blender-control/server/addon/blender_mcp_addon'
+        conn_path=ROOT/'plugins/blender-control/server/mcp/blmcp/tools_helpers/connection.py'
+        conn_spec=importlib.util.spec_from_file_location('blmcp_connection',conn_path)
+        conn_helper=importlib.util.module_from_spec(conn_spec);conn_spec.loader.exec_module(conn_helper)
+        fake_pkg=types.ModuleType('blender_mcp_addon');fake_pkg.__path__=[str(pkg_dir)]
+        fake_bpy=types.ModuleType('bpy');fake_ops=types.ModuleType('bpy.ops')
+        fake_ops._op_create_function=lambda module,func:(lambda *a,**k:None)
+        fake_bpy.ops=fake_ops
+        with patch.dict(sys.modules,{'blender_mcp_addon':fake_pkg,'bpy':fake_bpy,'bpy.ops':fake_ops}):
+            from blender_mcp_addon import mcp_to_blender_server as srv
+            with patch.dict(os.environ,{},clear=False):
+                os.environ.pop('BLENDER_MCP_ALLOW_REMOTE',None)
+                with self.assertRaises(ValueError):
+                    srv.start('0.0.0.0',0)
+            srv.start('127.0.0.1',0)
+            try:
+                port=srv._state.sock.getsockname()[1]
+                if sys.platform=='win32' and hasattr(srv.socket,'SO_EXCLUSIVEADDRUSE'):
+                    import socket
+                    dup=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+                    try:
+                        dup.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+                        with self.assertRaises(OSError):
+                            dup.bind(('127.0.0.1',port))
+                    finally:
+                        dup.close()
+                with patch.dict(os.environ,{'BLENDER_MCP_TOKEN':'shared-test-token','BLENDER_MCP_HOST':'127.0.0.1','BLENDER_MCP_PORT':str(port)}):
+                    bad_res,_=srv._execute_code_from_request(b'{"type":"execute","code":"result={\'ok\':1}","strict_json":true}')
+                    self.assertEqual(bad_res.response['status'],'error')
+                    self.assertIn('Unauthorized',str(bad_res.response['message']))
+                    t=threading.Thread(target=srv.poll_blocking,kwargs={'timeout':2.0},daemon=True)
+                    t.start()
+                    ok_res=conn_helper.send_code('result = {"val": 7}',strict_json=True)
+                    t.join(timeout=2.0)
+                    self.assertEqual(ok_res,{'status':'ok','result':{'val':7}})
+            finally:
+                srv.stop()
 
 if __name__=='__main__':unittest.main()

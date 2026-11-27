@@ -58,10 +58,15 @@ def secure_directory(path):
 
 def save_ticket(path,ticket):
     path=local_only(path)
-    temporary=path.with_suffix('.pending.json')
-    private.write(temporary,ticket)
-    if os.name!='nt':temporary.chmod(0o600)
-    os.replace(temporary,path)
+    temporary=path.with_name(f'.{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp')
+    try:
+        private.write(temporary,ticket)
+        if os.name!='nt':temporary.chmod(0o600)
+        os.replace(temporary,path)
+    finally:
+        if temporary.exists():
+            try:temporary.unlink()
+            except OSError:pass
 
 
 def load_ticket(path):
